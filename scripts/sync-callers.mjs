@@ -6,7 +6,7 @@ const token = process.env.GH_TOKEN || "";
 const owners = (process.env.OWNERS || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
 const onlyRepos = (process.env.ONLY_REPOS || "").split(",").map((s) => s.trim()).filter(Boolean);
 const dryRun = process.env.DRY_RUN === "true";
-const sharedRepo = process.env.GITHUB_REPOSITORY || "vivek09thakur/APK_Export_Workflow";
+const sharedRepo = process.env.GITHUB_REPOSITORY || "vivek09thakur/Expo_APK_Export_Workflow";
 const sharedRef = process.env.SHARED_REF || "v1";
 const BRANCH = "add-apk-workflow";
 const WORKFLOW_PATH = ".github/workflows/build-apk.yml";

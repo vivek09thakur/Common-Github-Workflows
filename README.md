@@ -1,4 +1,4 @@
-# APK_Export_Workflow
+# Expo_APK_Export_Workflow
 
 A reusable GitHub Actions pipeline for Expo apps. On every run it lints, type checks and bundles the app, builds an Android APK, verifies it, and publishes a GitHub release with the APK and download links.
 
@@ -9,7 +9,7 @@ Copy [`examples/build-apk.yml`](examples/build-apk.yml) to `.github/workflows/bu
 ```yaml
 jobs:
   apk:
-    uses: vivek09thakur/APK_Export_Workflow/.github/workflows/build-apk.yml@v1
+    uses: vivek09thakur/Expo_APK_Export_Workflow/.github/workflows/build-apk.yml@v1
 ```
 
 The caller must grant `permissions: contents: write`, which the release stage needs.

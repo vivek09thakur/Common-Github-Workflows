@@ -47,6 +47,14 @@ Each run creates a release tagged `v<expo version>-build.<run number>` with the 
 
 The APK is signed with the debug keystore, so it is for testing and sideloading, not for Google Play.
 
+## Adding it to every Expo repo automatically
+
+[`sync-callers.yml`](.github/workflows/sync-callers.yml) scans every repo owned by `vivek09thakur` and `Ishvarax`. For each Expo app that has no APK workflow yet, it opens a pull request that adds the caller file. It runs every day at 03:30 UTC and can be started by hand from the Actions tab (**Add APK workflow to Expo repos** → **Run workflow**), with an optional dry run and an optional list of repos.
+
+One-time setup: create a classic personal access token with the `repo` and `workflow` scopes and save it in this repo as the Actions secret `SYNC_TOKEN`.
+
+A repo is skipped when it is archived, a fork, not an Expo app, has no `package-lock.json`, already has the workflow, or already had this pull request (open, merged or closed). Closing the pull request is how to opt a repo out.
+
 ## Versioning
 
 Callers pin `@v1`. The `v1` tag moves forward with compatible fixes; a breaking change gets a new major tag.

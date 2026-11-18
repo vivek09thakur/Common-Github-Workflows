@@ -1,0 +1,38 @@
+name: Add APK workflow to Expo repos
+
+on:
+  schedule:
+    - cron: "30 3 * * *" # every day at 03:30 UTC (09:00 IST)
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Only report what would be added, without opening pull requests.
+        type: boolean
+        default: false
+      repos:
+        description: Optional comma-separated list of owner/repo to check instead of everything.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-callers
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Scan repos
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Scan repos and open pull requests
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          OWNERS: vivek09thakur,Ishvarax
+          DRY_RUN: ${{ inputs.dry-run || false }}
+          ONLY_REPOS: ${{ inputs.repos }}
+        run: node scripts/sync-callers.mjs

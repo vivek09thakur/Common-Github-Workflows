@@ -1,0 +1,290 @@
+name: Build and release Expo APK
+
+on:
+  workflow_call:
+    inputs:
+      app-directory:
+        description: Folder that contains the Expo app (package.json and app config).
+        type: string
+        default: "."
+      apk-name:
+        description: File name of the released APK. Defaults to "<expo slug>.apk".
+        type: string
+        default: ""
+      architectures:
+        description: Comma-separated Android ABIs to build.
+        type: string
+        default: arm64-v8a,armeabi-v7a
+      max-apk-mb:
+        description: Size budget in MB. A larger APK raises a warning.
+        type: number
+        default: 100
+      node-version:
+        type: string
+        default: "22"
+      java-version:
+        type: string
+        default: "17"
+    outputs:
+      tag:
+        description: Tag of the release that was created.
+        value: ${{ jobs.release.outputs.tag }}
+
+permissions:
+  contents: read
+
+jobs:
+  # Row 1: code quality.
+  checks:
+    name: Lint and type check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ${{ inputs.app-directory }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+          cache-dependency-path: ${{ inputs.app-directory }}/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint --if-present
+
+      - name: Type check
+        run: |
+          if [ -f tsconfig.json ]; then
+            npx tsc --noEmit
+          else
+            echo "No tsconfig.json, skipping."
+          fi
+
+      - name: Expo doctor (advisory)
+        # Reports dependency and config drift without blocking the release.
+        continue-on-error: true
+        run: npx --yes expo-doctor
+
+  bundle:
+    name: Bundle JS
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ${{ inputs.app-directory }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+          cache-dependency-path: ${{ inputs.app-directory }}/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Export the Android JS bundle
+        run: npx expo export --platform android --output-dir "$RUNNER_TEMP/bundle"
+
+  # Row 2: the APK itself.
+  build:
+    name: Build APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: ${{ inputs.app-directory }}
+    outputs:
+      name: ${{ steps.config.outputs.name }}
+      version: ${{ steps.config.outputs.version }}
+      package: ${{ steps.config.outputs.package }}
+      apk: ${{ steps.config.outputs.apk }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+          cache-dependency-path: ${{ inputs.app-directory }}/package-lock.json
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java-version }}
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Read the Expo config
+        id: config
+        env:
+          APK_NAME: ${{ inputs.apk-name }}
+        run: |
+          npx expo config --json --type public > "$RUNNER_TEMP/expo.json"
+          node -e '
+            const fs = require("fs");
+            const c = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/expo.json", "utf8"));
+            const pkg = c.android && c.android.package;
+            if (!pkg) throw new Error("android.package is not set in the Expo config");
+            const out = {
+              name: c.name,
+              version: c.version || "0.0.0",
+              package: pkg,
+              apk: process.env.APK_NAME || c.slug + ".apk",
+            };
+            for (const [k, v] of Object.entries(out)) fs.appendFileSync(process.env.GITHUB_OUTPUT, k + "=" + v + "\n");
+            console.log(out);
+          '
+
+      - name: Generate the native Android project
+        run: npx expo prebuild --platform android --clean
+
+      - name: Build the release APK
+        working-directory: ${{ inputs.app-directory }}/android
+        env:
+          ARCHITECTURES: ${{ inputs.architectures }}
+        # Shrunk resources and compressed native libraries keep the download small.
+        run: >-
+          ./gradlew assembleRelease --no-daemon
+          "-PreactNativeArchitectures=${ARCHITECTURES}"
+          -Pandroid.enableShrinkResourcesInReleaseBuilds=true
+          -Pexpo.useLegacyPackaging=true
+
+      - name: Collect the APK
+        env:
+          APK_NAME: ${{ steps.config.outputs.apk }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/apk/$APK_NAME"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apk
+          path: ${{ runner.temp }}/apk/${{ steps.config.outputs.apk }}
+          if-no-files-found: error
+
+  verify:
+    name: Verify APK
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      APK_NAME: ${{ needs.build.outputs.apk }}
+    outputs:
+      name: ${{ needs.build.outputs.name }}
+      version: ${{ needs.build.outputs.version }}
+      apk: ${{ needs.build.outputs.apk }}
+      mb: ${{ steps.size.outputs.mb }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: apk
+          path: apk
+
+      - name: Check the signature, package name and architectures
+        env:
+          EXPECTED_PACKAGE: ${{ needs.build.outputs.package }}
+          ARCHITECTURES: ${{ inputs.architectures }}
+        run: |
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify "apk/$APK_NAME"
+          "$tools/aapt2" dump badging "apk/$APK_NAME" | grep -F "package: name='${EXPECTED_PACKAGE}'"
+          expected=$(echo "$ARCHITECTURES" | tr ',' '\n' | sort -u | xargs)
+          abis=$(unzip -Z1 "apk/$APK_NAME" 'lib/*' | cut -d/ -f2 | sort -u | xargs)
+          echo "ABIs: ${abis} (expected: ${expected})"
+          test "$abis" = "$expected"
+
+      - name: Compare the APK size with the budget
+        id: size
+        env:
+          MAX_APK_MB: ${{ inputs.max-apk-mb }}
+        run: |
+          bytes=$(stat -c %s "apk/$APK_NAME")
+          mb=$(( (bytes + 1048575) / 1048576 ))
+          echo "mb=${mb}" >> "$GITHUB_OUTPUT"
+          echo "APK size: ${mb} MB (budget ${MAX_APK_MB} MB)"
+          if [ "$mb" -gt "$MAX_APK_MB" ]; then
+            echo "::warning::APK is ${mb} MB, over the ${MAX_APK_MB} MB budget"
+          fi
+
+      - name: Compute the SHA-256 checksum
+        working-directory: apk
+        run: sha256sum "$APK_NAME" | tee "$APK_NAME.sha256"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: checksum
+          path: apk/${{ needs.build.outputs.apk }}.sha256
+          if-no-files-found: error
+
+  # Row 3: both rows must finish before anything is published.
+  release:
+    name: Release
+    needs: [bundle, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      APK_NAME: ${{ needs.verify.outputs.apk }}
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      apk: ${{ needs.verify.outputs.apk }}
+      mb: ${{ needs.verify.outputs.mb }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: apk
+          path: apk
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: checksum
+          path: apk
+
+      - name: Create the GitHub release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_NAME: ${{ needs.verify.outputs.name }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          tag="v${VERSION}-build.${GITHUB_RUN_NUMBER}"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          gh release create "$tag" "apk/$APK_NAME" "apk/$APK_NAME.sha256" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "${APP_NAME} ${VERSION} (build ${GITHUB_RUN_NUMBER})" \
+            --generate-notes \
+            --latest
+
+  links:
+    name: Download links
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Publish the download links
+        env:
+          TAG: ${{ needs.release.outputs.tag }}
+          APK_NAME: ${{ needs.release.outputs.apk }}
+          SIZE_MB: ${{ needs.release.outputs.mb }}
+        run: |
+          repo_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+          {
+            echo "## APK ready: ${TAG} (${SIZE_MB} MB)"
+            echo
+            echo "- Download this build: ${repo_url}/releases/download/${TAG}/${APK_NAME}"
+            echo "- Always the latest build: ${repo_url}/releases/latest/download/${APK_NAME}"
+            echo "- Release page: ${repo_url}/releases/tag/${TAG}"
+          } >> "$GITHUB_STEP_SUMMARY"

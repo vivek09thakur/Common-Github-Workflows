@@ -37,6 +37,7 @@
   <section id="lab" hidden>
     <div class="panel">
       <p>Tap each button. Note the number of the one that opens the right mail inside the Gmail app.</p>
+      <p class="muted">On Android, Try 5 and Try 6 only test a search. If either one opens the Gmail app with a list of unread mail, tell me, because I can then make it find the exact mail.</p>
       <p class="muted" id="device"></p>
       <div id="tries"></div>
     </div>
@@ -108,7 +109,11 @@
         'intent://mail.google.com/mail/?authuser=' + user + '#all/' + d.t + '#Intent' + pkg,
         'intent://mail.google.com/mail/?authuser=' + user + '&view=cv&th=' + d.t + '&search=all#Intent' + pkg,
         'intent://mail.google.com/mail/?authuser=' + user + '%23all/' + d.t + '#Intent' + pkg,
-        'intent://mail.google.com/mail/?authuser=' + user + '#all/' + d.t + '#Intent;scheme=https;action=android.intent.action.VIEW;end'
+        'intent://mail.google.com/mail/?authuser=' + user + '#all/' + d.t + '#Intent;scheme=https;action=android.intent.action.VIEW;end',
+        'intent:#Intent;action=android.intent.action.SEARCH;package=com.google.android.gm;S.query=' + encodeURIComponent('is:unread') + ';end',
+        'intent:#Intent;action=android.intent.action.SEARCH;component=com.google.android.gm/.ConversationListActivityGmail;S.query=' + encodeURIComponent('is:unread') + ';end',
+        'intent://com.google.android.gm.sapi/' + user + '/notifications?account_type=com.google#Intent;scheme=content;action=android.intent.action.VIEW;component=com.google.android.gm/.ui.MailActivityGmail;S.conversationId=' +
+          encodeURIComponent('#thread-f:' + BigInt('0x' + d.t).toString()) + ';S.accountName=' + user + ';S.accountType=com.google;B.gigNotification=true;end'
       ];
     }
     if (kind === 'ios') {

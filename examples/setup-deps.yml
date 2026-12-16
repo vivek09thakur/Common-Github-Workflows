@@ -1,0 +1,40 @@
+name: Shared dependencies
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deps:
+    uses: vivek09thakur/Expo_APK_Export_Workflow/.github/workflows/setup-deps.yml@v1
+    # with:
+    #   root: .
+    #   python-version: "3.12"
+    #   node-version: "22"
+    #   fail-on-conflict: true
+
+  # Any later job can restore the same .venv and node_modules:
+  test:
+    needs: deps
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            .venv
+            node_modules
+          key: ${{ needs.deps.outputs.cache-key }}
+          fail-on-cache-miss: true
+      - run: .venv/bin/python -m pytest
+      - run: npx eslint .

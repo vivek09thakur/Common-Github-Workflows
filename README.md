@@ -58,3 +58,41 @@ A repo is skipped when it is archived, a fork, not an Expo app, has no `package-
 ## Versioning
 
 Callers pin `@v1`. The `v1` tag moves forward with compatible fixes; a breaking change gets a new major tag.
+
+## Shared dependencies for Python and Node projects
+
+[`setup-deps.yml`](.github/workflows/setup-deps.yml) scans a repo for every Python project (`requirements*.txt`, `pyproject.toml`, `Pipfile`, `setup.py`) and every Node project (`package.json`), installs all of them into **one `.venv` and one `node_modules` at the root**, and caches both folders keyed on a hash of the manifests. The same script also runs locally.
+
+Use it from another repo (see [`examples/setup-deps.yml`](examples/setup-deps.yml)):
+
+```yaml
+jobs:
+  deps:
+    uses: vivek09thakur/Expo_APK_Export_Workflow/.github/workflows/setup-deps.yml@v1
+```
+
+Later jobs restore the folders with `actions/cache/restore` and the `cache-key` output. From the Actions tab it can also be run by hand on this or any other repo (**Set up shared dependencies** → **Run workflow**, optionally with `owner/repo` and a ref; a private repo needs the `SYNC_TOKEN` secret).
+
+| Input | Default | Purpose |
+|---|---|---|
+| `root` | `.` | Folder to scan; the shared folders are created here |
+| `python-version` | `3.12` | Python for the `.venv` |
+| `node-version` | `22` | Node.js for `node_modules` |
+| `fail-on-conflict` | `false` | Fail when two projects need different majors of the same package |
+| `dry-run` | `false` | Only report what would be installed |
+
+Outputs: `cache-key`, `cache-hit` and `conflicts`. The job summary lists the manifests, the result per ecosystem and every conflict.
+
+How it merges:
+
+- Python: all manifests go into a single `pip install` so one resolver sees everything. `pyproject.toml` with a `[build-system]` is installed editable; otherwise its `[project].dependencies` are used. Pipfile `[packages]` and `[dev-packages]` are read; Poetry projects are skipped with a warning. `pip check` runs afterwards.
+- Node: `dependencies`, `devDependencies` and `optionalDependencies` of every `package.json` are merged. When two projects ask for different ranges, the newer one wins; a different major is reported as a conflict. `file:`/`link:` paths and packages that are themselves in the repo are skipped. Nothing is written to any `package.json` or lockfile.
+
+Run it locally from any folder:
+
+```bash
+node path/to/scripts/setup-deps.mjs            # scans the current folder
+ROOT=../apps DRY_RUN=true node path/to/scripts/setup-deps.mjs
+```
+
+Other switches: `VERIFY_ONLY`, `SKIP_PYTHON`, `SKIP_NODE`, `FAIL_ON_CONFLICT`, `PYTHON=path/to/python`.

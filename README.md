@@ -1,4 +1,4 @@
-# Shared_Github_Workflow
+# Shared_Github_Workflows
 
 Reusable GitHub Actions workflows shared by all repos, plus a daily scanner that adds them to any repo that is missing them.
 
@@ -15,7 +15,7 @@ Copy [`examples/build-apk.yml`](examples/build-apk.yml) to `.github/workflows/bu
 ```yaml
 jobs:
   apk:
-    uses: vivek09thakur/Shared_Github_Workflow/.github/workflows/build-apk.yml@v1
+    uses: vivek09thakur/Shared_Github_Workflows/.github/workflows/build-apk.yml@v1
 ```
 
 The caller must grant `permissions: contents: write`, which the release stage needs.
@@ -79,7 +79,7 @@ Use it from another repo (see [`examples/setup-deps.yml`](examples/setup-deps.ym
 ```yaml
 jobs:
   deps:
-    uses: vivek09thakur/Shared_Github_Workflow/.github/workflows/setup-deps.yml@v1
+    uses: vivek09thakur/Shared_Github_Workflows/.github/workflows/setup-deps.yml@v1
 ```
 
 Later jobs restore the folders with `actions/cache/restore` and the `cache-key` output. From the Actions tab it can also be run by hand on this or any other repo (**Set up shared dependencies** → **Run workflow**, optionally with `owner/repo` and a ref; a private repo needs the `SYNC_TOKEN` secret).

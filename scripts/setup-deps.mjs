@@ -217,6 +217,17 @@ const PLATFORM_ONLY = {
   'sys_platform == "darwin"': /^(pyobjc(-.*)?|macholib|applescript)$/,
   'sys_platform == "linux"': /^(evdev|python-xlib|jeepney|secretstorage|uinput|pyudev|nvidia-.*|triton)$/,
 };
+// Import names that are often written where the PyPI distribution name belongs.
+const PYPI_NAME = {
+  "speech-recognition": "SpeechRecognition",
+  sklearn: "scikit-learn",
+  cv2: "opencv-python",
+  pil: "pillow",
+  yaml: "PyYAML",
+  bs4: "beautifulsoup4",
+  dotenv: "python-dotenv",
+  "pyaudio-wheel": "PyAudio",
+};
 function reconcileRequirements(lines) {
   const normalize = (n) => n.toLowerCase().replace(/[-_.]+/g, "-");
   const parse = (line) => {
@@ -229,6 +240,14 @@ function reconcileRequirements(lines) {
   };
   const byName = new Map(); // name -> [{ index, spec, from }]
   let from = "";
+  lines = lines.map((line) => {
+    if (line.startsWith("# ")) from = line.slice(2);
+    const p = parse(line);
+    const fixed = p && PYPI_NAME[p.name];
+    if (!fixed) return line;
+    warn(`${from || "requirements"}: "${line}" is an import name; using the PyPI name ${fixed}`);
+    return line.replace(/^[A-Za-z0-9][A-Za-z0-9._-]*/, fixed);
+  });
   lines.forEach((line, index) => {
     if (line.startsWith("# ")) { from = line.slice(2); return; }
     const p = parse(line);

@@ -1,0 +1,63 @@
+name: Collect shared dependencies
+
+# Gathers every Python and Node manifest from all repos of the owners below, merges them
+# into the requirements.txt and package.json at the root of this repo, test-installs them,
+# and commits the result. A fresh machine then needs only this repo:
+#   pip install -r requirements.txt   and   npm install
+
+on:
+  schedule:
+    - cron: "0 4 * * *" # every day at 04:00 UTC (09:30 IST), after the repo scan
+  workflow_dispatch:
+    inputs:
+      repos:
+        description: Optional comma-separated list of owner/repo to collect from instead of everything.
+        type: string
+        default: ""
+      skip-install:
+        description: Only write the files, do not test-install them.
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: collect-deps
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    name: Merge and test-install
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Collect manifests and build the shared files
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          OWNERS: vivek09thakur,IshvaraX
+          ONLY_REPOS: ${{ inputs.repos }}
+          SKIP_INSTALL: ${{ inputs.skip-install || false }}
+        run: node scripts/collect-deps.mjs
+
+      - name: Commit the shared files
+        run: |
+          git add requirements.txt package.json package-lock.json
+          if git diff --cached --quiet; then
+            echo "No changes."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update shared requirements.txt and package.json [skip ci]"
+          git push

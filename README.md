@@ -1,12 +1,12 @@
 # Shared_Github_Workflows
 
-Reusable GitHub Actions workflows shared by all repos, plus a daily scanner that adds them to any repo that is missing them.
+Reusable GitHub Actions workflows shared by all repos, a daily scanner that adds them to any repo that is missing them, and one consolidated `requirements.txt` + `package.json` covering every repo.
 
 | Workflow | What it does |
 |---|---|
 | [`build-apk.yml`](.github/workflows/build-apk.yml) | Lints, type checks and bundles an Expo app, builds an Android APK, verifies it, and publishes a GitHub release with the APK |
-| [`setup-deps.yml`](.github/workflows/setup-deps.yml) | Finds every Python and Node project in a repo and installs them into one shared `.venv` and `node_modules`, cached and conflict-checked |
-| [`sync-callers.yml`](.github/workflows/sync-callers.yml) | Scans all repos and opens pull requests that add the two callers above |
+| [`collect-deps.yml`](.github/workflows/collect-deps.yml) | Fetches every Python and Node manifest from all repos, merges them into the `requirements.txt` and `package.json` in this repo, test-installs them, and commits the result |
+| [`sync-callers.yml`](.github/workflows/sync-callers.yml) | Scans all repos and opens pull requests that add the APK caller; also withdraws retired callers |
 
 ## Build and release an Expo APK
 
@@ -53,12 +53,10 @@ Each run creates a release tagged `v<expo version>-build.<run number>` with the 
 
 The APK is signed with the debug keystore, so it is for testing and sideloading, not for Google Play.
 
+
 ## Adding the workflows to every repo automatically
 
-[`sync-callers.yml`](.github/workflows/sync-callers.yml) scans every repo owned by `vivek09thakur` and `Ishvarax` and opens a pull request per missing caller file:
-
-- `build-apk.yml` for every Expo app
-- `setup-deps.yml` (with `fail-on-conflict: true`, running on push and pull requests) for every repo that has a Python or Node manifest
+[`sync-callers.yml`](.github/workflows/sync-callers.yml) scans every repo owned by `vivek09thakur` and `Ishvarax` and opens a pull request that adds `build-apk.yml` to every Expo app that does not have it yet.
 
 It runs every day at 03:30 UTC and can be started by hand from the Actions tab (**Add shared workflows to repos** → **Run workflow**), with an optional dry run and an optional list of repos.
 
@@ -66,46 +64,37 @@ One-time setup: create a classic personal access token with the `repo` and `work
 
 A repo is skipped when it is archived, a fork, already has the workflow, or already had that pull request (open, merged or closed). The APK caller also needs an Expo app with a `package-lock.json`. Closing a pull request is how to opt a repo out.
 
+The same run withdraws callers that have been retired. The earlier per-repo `setup-deps.yml` caller is retired: open pull requests for it are closed, their branches deleted, and copies that were merged are removed from the default branch again.
+
 ## Versioning
 
 Callers pin `@v1`. The `v1` tag moves forward with compatible fixes; a breaking change gets a new major tag.
 
-## Shared dependencies for Python and Node projects
+## One requirements.txt and package.json for every repo
 
-[`setup-deps.yml`](.github/workflows/setup-deps.yml) scans a repo for every Python project (`requirements*.txt`, `pyproject.toml`, `Pipfile`, `setup.py`) and every Node project (`package.json`), installs all of them into **one `.venv` and one `node_modules` at the root**, and caches both folders keyed on a hash of the manifests. The same script also runs locally.
+[`collect-deps.yml`](.github/workflows/collect-deps.yml) downloads every Python manifest (`requirements*.txt`, `pyproject.toml`, `Pipfile`, `setup.py`) and every `package.json` from all repos of `vivek09thakur` and `IshvaraX`, merges them, test-installs the result on the runner, and commits [`requirements.txt`](requirements.txt), [`package.json`](package.json) and `package-lock.json` to this repo. These are the only copies; no other repo gets them.
 
-Use it from another repo (see [`examples/setup-deps.yml`](examples/setup-deps.yml)):
+After a fresh machine setup, clone this repo and run:
 
-```yaml
-jobs:
-  deps:
-    uses: vivek09thakur/Shared_Github_Workflows/.github/workflows/setup-deps.yml@v1
+```bash
+python -m venv .venv && .venv/bin/pip install -r requirements.txt   # Windows: .venv\Scripts\pip
+npm install
 ```
 
-Later jobs restore the folders with `actions/cache/restore` and the `cache-key` output. From the Actions tab it can also be run by hand on this or any other repo (**Set up shared dependencies** → **Run workflow**, optionally with `owner/repo` and a ref; a private repo needs the `SYNC_TOKEN` secret).
-
-| Input | Default | Purpose |
-|---|---|---|
-| `root` | `.` | Folder to scan; the shared folders are created here |
-| `python-version` | `3.12` | Python for the `.venv` |
-| `node-version` | `22` | Node.js for `node_modules` |
-| `fail-on-conflict` | `false` | Fail when two projects need different majors of the same package |
-| `dry-run` | `false` | Only report what would be installed |
-
-Outputs: `cache-key`, `cache-hit` and `conflicts`. The job summary lists the manifests, the result per ecosystem and every conflict.
+Both files list which repo and manifest every entry came from. It runs every day at 04:00 UTC (after the repo scan) and can be started by hand (**Collect shared dependencies** → **Run workflow**, optionally with a list of `owner/repo` and a "write only" switch). It needs the same `SYNC_TOKEN` secret so that private repos are included.
 
 How it merges:
 
-- It writes one consolidated `requirements.txt` and one `package.json` at the root (marked as generated, and ignored on the next scan), then installs from those two files. After a fresh machine setup that is one `pip install -r requirements.txt` and one `npm install` instead of one per project.
-- Python: `requirements*.txt` files are inlined (nested `-r` resolved, relative paths rewritten). `pyproject.toml` with a `[build-system]` is installed editable; otherwise its `[project].dependencies` are used. Pipfile `[packages]` and `[dev-packages]` are read; Poetry projects are skipped with a warning. If the venv has no pip (created by `uv`), `uv pip` is used. `pip check` runs afterwards.
-- Node: `dependencies`, `devDependencies` and `optionalDependencies` of every `package.json` are merged. When two projects ask for different ranges, the newer one wins; a different major is reported as a conflict. `file:`/`link:` paths, malformed entries and packages that are themselves in the repo are skipped. `npm install` runs with `--legacy-peer-deps`, since the peer ranges of unrelated projects rarely all agree. No project `package.json` or lockfile is touched.
-- `EXCLUDE=path,path` leaves out folders or files, e.g. an old `requirements.txt` that no longer installs.
+- Python: `requirements*.txt` files are inlined (nested `-r` resolved). `pyproject.toml` `[project].dependencies` and Pipfile `[packages]`/`[dev-packages]` are read; Poetry projects are skipped with a warning. `pip check` runs after the test install.
+- Node: `dependencies`, `devDependencies` and `optionalDependencies` of every `package.json` are merged. When two projects ask for different ranges, the newer one wins; a different major is reported as a conflict in the job summary. `file:`/`link:` paths, malformed entries and packages that are themselves one of the repos are skipped. `npm install` runs with `--legacy-peer-deps`, since the peer ranges of unrelated projects rarely all agree.
 
-Run it locally from any folder:
+### Running the merge locally
+
+[`scripts/setup-deps.mjs`](scripts/setup-deps.mjs) does the same for the projects under one folder on disk, creating a shared `.venv` and `node_modules` there (editable installs for local `pyproject.toml` projects with a build system; if the venv has no pip, as with `uv`, `uv pip` is used):
 
 ```bash
 node path/to/scripts/setup-deps.mjs            # scans the current folder
 ROOT=../apps DRY_RUN=true node path/to/scripts/setup-deps.mjs
 ```
 
-Other switches: `VERIFY_ONLY`, `SKIP_PYTHON`, `SKIP_NODE`, `FAIL_ON_CONFLICT`, `EXCLUDE=a/b,c`, `PYTHON=path/to/python`.
+Switches: `DRY_RUN`, `WRITE_ONLY` (files only, no install), `VERIFY_ONLY`, `SKIP_PYTHON`, `SKIP_NODE`, `FAIL_ON_CONFLICT`, `EXCLUDE=a/b,c`, `PYTHON=path/to/python`. [`scripts/collect-deps.mjs`](scripts/collect-deps.mjs) is the GitHub side: `GH_TOKEN=... OWNERS=a,b node scripts/collect-deps.mjs` (or `ONLY_REPOS=owner/repo,...`, `SKIP_INSTALL=true`).

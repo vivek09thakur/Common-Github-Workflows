@@ -1,6 +1,6 @@
 // Finds repos that are missing one of the shared caller workflows and opens a pull request that adds it:
-//   - build-apk.yml  for Expo apps
-//   - setup-deps.yml for any repo with a Python or Node manifest
+//   - build-apk.yml for Expo apps
+// It also withdraws caller workflows that have been retired (see `retired` below).
 import { appendFileSync } from "node:fs";
 
 const API = "https://api.github.com";
@@ -12,9 +12,6 @@ const sharedRepo = process.env.GITHUB_REPOSITORY || "vivek09thakur/Shared_Github
 const sharedRef = process.env.SHARED_REF || "v1";
 // Earlier names of this repo, so callers that still use them are not offered a second copy.
 const repoNames = [sharedRepo, "vivek09thakur/Expo_APK_Export_Workflow"].map((s) => s.toLowerCase());
-
-const IGNORED = /(^|\/)(node_modules|\.venv|venv|\.git|dist|build|out|android|ios|\.expo|__pycache__|python_modules)\//;
-const DEPS_MANIFEST = /(^|\/)(requirements[^/]*\.txt|pyproject\.toml|Pipfile|setup\.py|package\.json)$/;
 
 async function api(path, { method = "GET", body, allow = [] } = {}) {
   const res = await fetch(path.startsWith("http") ? path : API + path, {
@@ -115,51 +112,52 @@ const apkFeature = {
   ],
 };
 
-const depsFeature = {
-  id: "deps",
-  title: "Add shared dependency check workflow",
-  branch: "add-setup-deps-workflow",
-  path: ".github/workflows/setup-deps.yml",
-  sharedWorkflow: "setup-deps.yml",
-  async detect(ctx) {
-    const manifests = [...ctx.paths].filter((p) => DEPS_MANIFEST.test(p) && !IGNORED.test(p));
-    if (!manifests.length) return { skip: "no Python or Node manifest" };
-    return { count: manifests.length };
-  },
-  describe: (d) => `${d.count} manifest(s)`,
-  workflow(ctx) {
-    return [
-      "name: Shared dependencies",
-      "",
-      "on:",
-      "  push:",
-      `    branches: [${ctx.branch}]`,
-      "  pull_request:",
-      "  workflow_dispatch:",
-      "",
-      "permissions:",
-      "  contents: read",
-      "",
-      "concurrency:",
-      "  group: setup-deps-${{ github.ref }}",
-      "  cancel-in-progress: true",
-      "",
-      "jobs:",
-      "  deps:",
-      `    uses: ${sharedRepo}/.github/workflows/setup-deps.yml@${sharedRef}`,
-      "    with:",
-      "      fail-on-conflict: true",
-      "",
-    ].join("\n");
-  },
-  prBody: (ctx) => [
-    `This adds a workflow that, on every push to \`${ctx.branch}\` and on pull requests, finds every Python and Node project in the repo, installs all of them into one shared \`.venv\` and \`node_modules\`, and fails when two projects need different majors of the same package.`,
-    "",
-    `It calls the shared workflow in https://github.com/${sharedRepo}.`,
-  ],
-};
+const features = [apkFeature];
 
-const features = [apkFeature, depsFeature];
+// ---------- retired caller workflows ----------
+// The per-repo "setup-deps" caller was replaced by collect-deps.yml in this repo, which gathers
+// the manifests of every repo itself. Any copy that was pushed out earlier is withdrawn here:
+// open pull requests are closed, their branches deleted, and merged files removed again.
+
+const retired = [
+  {
+    id: "deps",
+    branch: "add-setup-deps-workflow",
+    path: ".github/workflows/setup-deps.yml",
+    sharedWorkflow: "setup-deps.yml",
+    note: `The shared dependency check now runs centrally from https://github.com/${sharedRepo} (collect-deps.yml), so this repo no longer needs its own copy.`,
+  },
+];
+
+async function retire(ctx, item) {
+  const done = [];
+  const open = await api(`/repos/${ctx.name}/pulls?state=open&head=${ctx.repo.owner.login}:${item.branch}`);
+  for (const pr of open) {
+    if (!dryRun) {
+      await api(`/repos/${ctx.name}/issues/${pr.number}/comments`, { method: "POST", body: { body: item.note } });
+      await api(`/repos/${ctx.name}/pulls/${pr.number}`, { method: "PATCH", body: { state: "closed" } });
+    }
+    done.push(`closed #${pr.number}`);
+  }
+  const branch = await api(`/repos/${ctx.name}/git/ref/heads/${encodeURIComponent(item.branch)}`, { allow: [404] });
+  if (branch) {
+    if (!dryRun) await api(`/repos/${ctx.name}/git/refs/heads/${encodeURIComponent(item.branch)}`, { method: "DELETE", allow: [422] });
+    done.push(`deleted branch ${item.branch}`);
+  }
+  const text = ctx.workflows[item.path];
+  if (text !== undefined && repoNames.some((n) => text.includes(n)) && text.includes(item.sharedWorkflow)) {
+    if (!dryRun) {
+      const file = await api(`/repos/${ctx.name}/contents/${item.path}?ref=${encodeURIComponent(ctx.branch)}`);
+      await api(`/repos/${ctx.name}/contents/${item.path}`, {
+        method: "DELETE",
+        body: { message: `Remove shared dependency check workflow\n\n${item.note}`, sha: file.sha, branch: ctx.branch },
+      });
+    }
+    done.push(`removed ${item.path} from ${ctx.branch}`);
+  }
+  if (!done.length) return { action: "skip", reason: "nothing to withdraw" };
+  return { action: dryRun ? "would" : "done", reason: done.join(", ") };
+}
 
 // ---------- scanning ----------
 
@@ -263,6 +261,17 @@ for (const repo of await listRepos()) {
       result = { action: "error", reason: error.message };
     }
     record(name, feature.id, result);
+  }
+
+  for (const item of retired) {
+    let result;
+    try {
+      result = await retire(ctx, item);
+    } catch (error) {
+      failed = true;
+      result = { action: "error", reason: error.message };
+    }
+    if (result.action !== "skip") record(name, `${item.id} (retired)`, result);
   }
 }
 

@@ -229,6 +229,23 @@ const PYPI_NAME = {
   dotenv: "python-dotenv",
   "pyaudio-wheel": "PyAudio",
 };
+// Standard-library modules that end up in hand-written requirements (wave, json, time ...).
+// Some share a name with an unrelated or ancient PyPI package, so they must not be installed.
+let stdlibCache = null;
+function stdlibNames() {
+  if (stdlibCache) return stdlibCache;
+  const fallback = "abc argparse asyncio base64 collections configparser copy csv ctypes datetime decimal email enum functools glob hashlib html http io itertools json logging math multiprocessing os pathlib pickle platform queue random re secrets select shutil signal socket sqlite3 ssl statistics string struct subprocess sys tempfile threading time tkinter typing unittest urllib uuid wave webbrowser xml zipfile zlib";
+  let names = fallback;
+  try {
+    const py = findPython();
+    const r = spawnSync(py.cmd, [...py.pre, "-c", "import sys; print(' '.join(getattr(sys, 'stdlib_module_names', ())))"], { encoding: "utf8" });
+    if (r.status === 0 && r.stdout.trim()) names = `${fallback} ${r.stdout}`;
+  } catch {
+    // No interpreter yet; the static list still covers the usual suspects.
+  }
+  stdlibCache = new Set(names.split(/\s+/).filter(Boolean).map((n) => n.toLowerCase().replace(/_/g, "-")));
+  return stdlibCache;
+}
 function reconcileRequirements(lines) {
   const normalize = (n) => n.toLowerCase().replace(/[-_.]+/g, "-");
   const parse = (line) => {
@@ -241,13 +258,17 @@ function reconcileRequirements(lines) {
   };
   const byName = new Map(); // name -> [{ index, spec, from }]
   let from = "";
-  lines = lines.map((line) => {
+  lines = lines.flatMap((line) => {
     if (line.startsWith("# ")) from = line.slice(2);
     const p = parse(line);
+    if (p && (stdlibNames().has(p.name) || stdlibNames().has(p.name.split(/[-.]/)[0]) && /^[A-Za-z0-9_]+\./.test(line))) {
+      warn(`${from || "requirements"}: "${line}" is a standard-library module, not a package; skipped`);
+      return [];
+    }
     const fixed = p && PYPI_NAME[p.name];
-    if (!fixed) return line;
+    if (!fixed) return [line];
     warn(`${from || "requirements"}: "${line}" is an import name; using the PyPI name ${fixed}`);
-    return line.replace(/^[A-Za-z0-9][A-Za-z0-9._-]*/, fixed);
+    return [line.replace(/^[A-Za-z0-9][A-Za-z0-9._-]*/, fixed)];
   });
   if (!keepPins) {
     // Versions pinned by one project rarely matter to the others and frequently clash,

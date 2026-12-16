@@ -27,9 +27,9 @@ on:
         type: boolean
         default: false
       shared-ref:
-        description: Ref of this repository to take the setup script from.
+        description: Ref of this repository to take the setup script from. Defaults to the same commit as this workflow.
         type: string
-        default: v1
+        default: ""
     secrets:
       token:
         description: Token used to check out the scanned repository. Defaults to github.token.
@@ -90,11 +90,17 @@ jobs:
           ref: ${{ inputs.ref || '' }}
           token: ${{ secrets.token || secrets.SYNC_TOKEN || github.token }}
 
+      # github.workflow_ref names the repo this workflow lives in, even when called from
+      # another repo, so renaming this repo does not break callers.
+      - name: Locate the setup script
+        id: shared
+        run: echo "repository=${GITHUB_WORKFLOW_REF%%/.github/*}" >> "$GITHUB_OUTPUT"
+
       - name: Check out the setup script
         uses: actions/checkout@v7
         with:
-          repository: vivek09thakur/Expo_APK_Export_Workflow
-          ref: ${{ inputs.shared-ref || github.sha }}
+          repository: ${{ steps.shared.outputs.repository }}
+          ref: ${{ inputs.shared-ref || github.workflow_sha }}
           path: .shared-workflow
 
       - uses: actions/setup-python@v7

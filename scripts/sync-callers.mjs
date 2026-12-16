@@ -8,8 +8,10 @@ const token = process.env.GH_TOKEN || "";
 const owners = (process.env.OWNERS || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
 const onlyRepos = (process.env.ONLY_REPOS || "").split(",").map((s) => s.trim()).filter(Boolean);
 const dryRun = process.env.DRY_RUN === "true";
-const sharedRepo = process.env.GITHUB_REPOSITORY || "vivek09thakur/Expo_APK_Export_Workflow";
+const sharedRepo = process.env.GITHUB_REPOSITORY || "vivek09thakur/Shared_Github_Workflow";
 const sharedRef = process.env.SHARED_REF || "v1";
+// Earlier names of this repo, so callers that still use them are not offered a second copy.
+const repoNames = [sharedRepo, "vivek09thakur/Expo_APK_Export_Workflow"].map((s) => s.toLowerCase());
 
 const IGNORED = /(^|\/)(node_modules|\.venv|venv|\.git|dist|build|out|android|ios|\.expo|__pycache__|python_modules)\//;
 const DEPS_MANIFEST = /(^|\/)(requirements[^/]*\.txt|pyproject\.toml|Pipfile|setup\.py|package\.json)$/;
@@ -177,7 +179,7 @@ async function repoContext(repo) {
 async function inspect(ctx, feature) {
   if (ctx.paths.has(feature.path)) return { action: "skip", reason: `already has ${feature.path}` };
   for (const [wf, text] of Object.entries(ctx.workflows)) {
-    if (text.includes(sharedRepo.toLowerCase()) && text.includes(feature.sharedWorkflow)) {
+    if (repoNames.some((n) => text.includes(n)) && text.includes(feature.sharedWorkflow)) {
       return { action: "skip", reason: `already calls it in ${wf}` };
     }
   }

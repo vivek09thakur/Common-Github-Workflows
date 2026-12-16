@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   deps:
-    uses: vivek09thakur/Expo_APK_Export_Workflow/.github/workflows/setup-deps.yml@v1
+    uses: vivek09thakur/Shared_Github_Workflow/.github/workflows/setup-deps.yml@v1
     with:
       fail-on-conflict: true
       # root: .

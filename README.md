@@ -1,15 +1,21 @@
-# Expo_APK_Export_Workflow
+# Shared_Github_Workflow
 
-A reusable GitHub Actions pipeline for Expo apps. On every run it lints, type checks and bundles the app, builds an Android APK, verifies it, and publishes a GitHub release with the APK and download links.
+Reusable GitHub Actions workflows shared by all repos, plus a daily scanner that adds them to any repo that is missing them.
 
-## Use it in an app
+| Workflow | What it does |
+|---|---|
+| [`build-apk.yml`](.github/workflows/build-apk.yml) | Lints, type checks and bundles an Expo app, builds an Android APK, verifies it, and publishes a GitHub release with the APK |
+| [`setup-deps.yml`](.github/workflows/setup-deps.yml) | Finds every Python and Node project in a repo and installs them into one shared `.venv` and `node_modules`, cached and conflict-checked |
+| [`sync-callers.yml`](.github/workflows/sync-callers.yml) | Scans all repos and opens pull requests that add the two callers above |
+
+## Build and release an Expo APK
 
 Copy [`examples/build-apk.yml`](examples/build-apk.yml) to `.github/workflows/build-apk.yml` in the app repo. That is the whole setup:
 
 ```yaml
 jobs:
   apk:
-    uses: vivek09thakur/Expo_APK_Export_Workflow/.github/workflows/build-apk.yml@v1
+    uses: vivek09thakur/Shared_Github_Workflow/.github/workflows/build-apk.yml@v1
 ```
 
 The caller must grant `permissions: contents: write`, which the release stage needs.
@@ -73,7 +79,7 @@ Use it from another repo (see [`examples/setup-deps.yml`](examples/setup-deps.ym
 ```yaml
 jobs:
   deps:
-    uses: vivek09thakur/Expo_APK_Export_Workflow/.github/workflows/setup-deps.yml@v1
+    uses: vivek09thakur/Shared_Github_Workflow/.github/workflows/setup-deps.yml@v1
 ```
 
 Later jobs restore the folders with `actions/cache/restore` and the `cache-key` output. From the Actions tab it can also be run by hand on this or any other repo (**Set up shared dependencies** → **Run workflow**, optionally with `owner/repo` and a ref; a private repo needs the `SYNC_TOKEN` secret).
@@ -90,8 +96,10 @@ Outputs: `cache-key`, `cache-hit` and `conflicts`. The job summary lists the man
 
 How it merges:
 
-- Python: all manifests go into a single `pip install` so one resolver sees everything. `pyproject.toml` with a `[build-system]` is installed editable; otherwise its `[project].dependencies` are used. Pipfile `[packages]` and `[dev-packages]` are read; Poetry projects are skipped with a warning. `pip check` runs afterwards.
-- Node: `dependencies`, `devDependencies` and `optionalDependencies` of every `package.json` are merged. When two projects ask for different ranges, the newer one wins; a different major is reported as a conflict. `file:`/`link:` paths and packages that are themselves in the repo are skipped. Nothing is written to any `package.json` or lockfile.
+- It writes one consolidated `requirements.txt` and one `package.json` at the root (marked as generated, and ignored on the next scan), then installs from those two files. After a fresh machine setup that is one `pip install -r requirements.txt` and one `npm install` instead of one per project.
+- Python: `requirements*.txt` files are inlined (nested `-r` resolved, relative paths rewritten). `pyproject.toml` with a `[build-system]` is installed editable; otherwise its `[project].dependencies` are used. Pipfile `[packages]` and `[dev-packages]` are read; Poetry projects are skipped with a warning. If the venv has no pip (created by `uv`), `uv pip` is used. `pip check` runs afterwards.
+- Node: `dependencies`, `devDependencies` and `optionalDependencies` of every `package.json` are merged. When two projects ask for different ranges, the newer one wins; a different major is reported as a conflict. `file:`/`link:` paths, malformed entries and packages that are themselves in the repo are skipped. `npm install` runs with `--legacy-peer-deps`, since the peer ranges of unrelated projects rarely all agree. No project `package.json` or lockfile is touched.
+- `EXCLUDE=path,path` leaves out folders or files, e.g. an old `requirements.txt` that no longer installs.
 
 Run it locally from any folder:
 
@@ -100,4 +108,4 @@ node path/to/scripts/setup-deps.mjs            # scans the current folder
 ROOT=../apps DRY_RUN=true node path/to/scripts/setup-deps.mjs
 ```
 
-Other switches: `VERIFY_ONLY`, `SKIP_PYTHON`, `SKIP_NODE`, `FAIL_ON_CONFLICT`, `PYTHON=path/to/python`.
+Other switches: `VERIFY_ONLY`, `SKIP_PYTHON`, `SKIP_NODE`, `FAIL_ON_CONFLICT`, `EXCLUDE=a/b,c`, `PYTHON=path/to/python`.

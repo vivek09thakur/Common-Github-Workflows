@@ -210,6 +210,13 @@ function requirementsContent() {
 
 // pip refuses two different exact pins of the same package in one run. Keep the newest
 // pin per package (as the Node side does), comment out the others and report the clash.
+// Packages that only exist for one OS (typically from a pip freeze) get an environment
+// marker so the file still installs everywhere.
+const PLATFORM_ONLY = {
+  'sys_platform == "win32"': /^(pywin32|pypiwin32|pywinpty|pywin32-ctypes|wmi|comtypes|pyreadline3?|winshell|windows-curses|pythonnet|pyttsx3-win|pyaudiowpatch|tensorflow-intel|intel-openmp|mkl|mkl-fft|mkl-random|tbb)$/,
+  'sys_platform == "darwin"': /^(pyobjc(-.*)?|macholib|applescript)$/,
+  'sys_platform == "linux"': /^(evdev|python-xlib|jeepney|secretstorage|uinput|pyudev|nvidia-.*|triton)$/,
+};
 function reconcileRequirements(lines) {
   const normalize = (n) => n.toLowerCase().replace(/[-_.]+/g, "-");
   const parse = (line) => {
@@ -250,7 +257,12 @@ function reconcileRequirements(lines) {
       if (pinned.includes(e) && e.spec !== winner.spec) conflicts.push(`python: ${name} wants "${e.spec}" in ${e.from} but "${winner.spec}" in ${winner.from}; installing "${winner.spec}"`);
     }
   }
-  return out.filter((l) => l !== null);
+  return out.filter((l) => l !== null).map((line) => {
+    const p = parse(line);
+    if (!p || p.marker) return line;
+    const marker = Object.keys(PLATFORM_ONLY).find((m) => PLATFORM_ONLY[m].test(p.name));
+    return marker ? `${line}; ${marker}` : line;
+  });
 }
 
 function run(cmd, args, { cwd = root, capture = false, check = true } = {}) {

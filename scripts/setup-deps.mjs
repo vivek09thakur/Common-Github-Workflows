@@ -352,7 +352,7 @@ function setupPython() {
   const suffix = pip.suffix || [];
   if (!verifyOnly) {
     if (pip.name === "pip") run(VENV_PY, ["-m", "pip", "install", "--upgrade", "pip", "--quiet"]);
-    run(pip.cmd, [...pip.pre, "install", "-r", ROOT_REQUIREMENTS, ...suffix], { cwd: MANIFEST_DIR });
+    installRequirements(pip, suffix);
   }
   const check = run(pip.cmd, [...pip.pre, "check", ...suffix], { capture: true, check: false });
   if (check.status !== 0) {
@@ -364,6 +364,39 @@ function setupPython() {
 }
 
 // ---------- node ----------
+
+// Pins from different projects can be mutually impossible through their transitive
+// dependencies (one project pins numpy 2 while another's mediapipe needs numpy<2).
+// A shared environment cannot honour both, so the pins pip names in its
+// ResolutionImpossible report are dropped, the file rewritten and the install retried.
+function installRequirements(pip, suffix) {
+  const relaxed = new Set();
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const args = [...pip.pre, "install", "-r", ROOT_REQUIREMENTS, ...suffix];
+    const res = run(pip.cmd, args, { cwd: MANIFEST_DIR, capture: true, check: false });
+    process.stdout.write(res.stdout || "");
+    if (res.status === 0) return;
+    const text = `${res.stderr || ""}\n${res.stdout || ""}`;
+    process.stderr.write(res.stderr || "");
+    const names = [...text.matchAll(/The user requested ([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*==/g)]
+      .map((m) => m[1].toLowerCase().replace(/[-_.]+/g, "-"))
+      .filter((n) => !relaxed.has(n));
+    if (!/ResolutionImpossible/.test(text) || !names.length) throw new Error(`${[pip.cmd, ...args].join(" ")} exited with ${res.status}`);
+    const because = [...text.matchAll(/^\s+(\S+ \S+ depends on [^\n]+)$/gm)].map((m) => m[1].trim()).slice(0, 4).join("; ");
+    const file = readFileSync(ROOT_REQUIREMENTS, "utf8").split("\n").map((line) => {
+      const m = line.match(/^([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?==([^;#\s]+)(.*)$/);
+      if (!m || !names.includes(m[1].toLowerCase().replace(/[-_.]+/g, "-"))) return line;
+      return `${m[1]}${m[2] || ""}${m[4]}  # was ==${m[3]}; pin relaxed, incompatible with another project`;
+    });
+    writeFileSync(ROOT_REQUIREMENTS, file.join("\n"));
+    for (const n of names) {
+      relaxed.add(n);
+      conflicts.push(`python: ${n} pin relaxed; its pinned version is incompatible with another project (${because || "see pip output"})`);
+      console.log(`python: relaxed pin on ${n} and retrying`);
+    }
+  }
+  throw new Error("pip install still fails after relaxing pins");
+}
 
 function npmCommand() {
   // Calling npm-cli.js through the current node avoids a shell, so version ranges

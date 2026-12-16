@@ -47,13 +47,18 @@ Each run creates a release tagged `v<expo version>-build.<run number>` with the 
 
 The APK is signed with the debug keystore, so it is for testing and sideloading, not for Google Play.
 
-## Adding it to every Expo repo automatically
+## Adding the workflows to every repo automatically
 
-[`sync-callers.yml`](.github/workflows/sync-callers.yml) scans every repo owned by `vivek09thakur` and `Ishvarax`. For each Expo app that has no APK workflow yet, it opens a pull request that adds the caller file. It runs every day at 03:30 UTC and can be started by hand from the Actions tab (**Add APK workflow to Expo repos** → **Run workflow**), with an optional dry run and an optional list of repos.
+[`sync-callers.yml`](.github/workflows/sync-callers.yml) scans every repo owned by `vivek09thakur` and `Ishvarax` and opens a pull request per missing caller file:
+
+- `build-apk.yml` for every Expo app
+- `setup-deps.yml` (with `fail-on-conflict: true`, running on push and pull requests) for every repo that has a Python or Node manifest
+
+It runs every day at 03:30 UTC and can be started by hand from the Actions tab (**Add shared workflows to repos** → **Run workflow**), with an optional dry run and an optional list of repos.
 
 One-time setup: create a classic personal access token with the `repo` and `workflow` scopes and save it in this repo as the Actions secret `SYNC_TOKEN`.
 
-A repo is skipped when it is archived, a fork, not an Expo app, has no `package-lock.json`, already has the workflow, or already had this pull request (open, merged or closed). Closing the pull request is how to opt a repo out.
+A repo is skipped when it is archived, a fork, already has the workflow, or already had that pull request (open, merged or closed). The APK caller also needs an Expo app with a `package-lock.json`. Closing a pull request is how to opt a repo out.
 
 ## Versioning
 

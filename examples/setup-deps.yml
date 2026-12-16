@@ -3,6 +3,7 @@ name: Shared dependencies
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -11,11 +12,11 @@ permissions:
 jobs:
   deps:
     uses: vivek09thakur/Expo_APK_Export_Workflow/.github/workflows/setup-deps.yml@v1
-    # with:
-    #   root: .
-    #   python-version: "3.12"
-    #   node-version: "22"
-    #   fail-on-conflict: true
+    with:
+      fail-on-conflict: true
+      # root: .
+      # python-version: "3.12"
+      # node-version: "22"
 
   # Any later job can restore the same .venv and node_modules:
   test:

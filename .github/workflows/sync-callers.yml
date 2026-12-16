@@ -1,4 +1,4 @@
-name: Add APK workflow to Expo repos
+name: Add shared workflows to repos
 
 on:
   schedule:

@@ -17,6 +17,7 @@ const root = path.resolve(process.env.ROOT || ".");
 const dryRun = flag("DRY_RUN");
 const verifyOnly = flag("VERIFY_ONLY");
 const writeOnly = flag("WRITE_ONLY"); // write the consolidated files, install nothing
+const keepPins = flag("KEEP_PINS"); // keep version pins from the Python manifests instead of taking the newest release
 const skipPython = flag("SKIP_PYTHON");
 const skipNode = flag("SKIP_NODE");
 const failOnConflict = flag("FAIL_ON_CONFLICT");
@@ -248,6 +249,20 @@ function reconcileRequirements(lines) {
     warn(`${from || "requirements"}: "${line}" is an import name; using the PyPI name ${fixed}`);
     return line.replace(/^[A-Za-z0-9][A-Za-z0-9._-]*/, fixed);
   });
+  if (!keepPins) {
+    // Versions pinned by one project rarely matter to the others and frequently clash,
+    // so by default only the package name survives and pip picks the newest release.
+    const seen = new Set();
+    lines = lines.flatMap((line) => {
+      const p = parse(line);
+      if (!p) return [line];
+      const m = line.match(/^([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?[^;]*(;.*)?$/);
+      const key = `${p.name}${m[2] || ""}${(m[3] || "").replace(/\s+/g, "")}`;
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [`${m[1]}${m[2] || ""}${m[3] ? ` ${m[3].trim()}` : ""}`];
+    });
+  }
   lines.forEach((line, index) => {
     if (line.startsWith("# ")) { from = line.slice(2); return; }
     const p = parse(line);
@@ -276,7 +291,10 @@ function reconcileRequirements(lines) {
       if (pinned.includes(e) && e.spec !== winner.spec) conflicts.push(`python: ${name} wants "${e.spec}" in ${e.from} but "${winner.spec}" in ${winner.from}; installing "${winner.spec}"`);
     }
   }
-  return out.filter((l) => l !== null).map((line) => {
+  const kept = out.filter((l) => l !== null);
+  // Drop source headers whose every line was already listed under an earlier source.
+  const result = kept.filter((l, i) => !(l.startsWith("# ") && (i + 1 >= kept.length || kept[i + 1].startsWith("# "))));
+  return result.map((line) => {
     const p = parse(line);
     if (!p || p.marker) return line;
     const marker = Object.keys(PLATFORM_ONLY).find((m) => PLATFORM_ONLY[m].test(p.name));

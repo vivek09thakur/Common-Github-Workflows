@@ -85,7 +85,7 @@ Both files list which repo and manifest every entry came from. It runs every day
 
 How it merges:
 
-- Python: `requirements*.txt` files are inlined (nested `-r` resolved). `pyproject.toml` `[project].dependencies` and Pipfile `[packages]`/`[dev-packages]` are read; Poetry projects are skipped with a warning. `pip check` runs after the test install.
+- Python: `requirements*.txt` files are inlined (nested `-r` resolved). `pyproject.toml` `[project].dependencies` and Pipfile `[packages]`/`[dev-packages]` are read; Poetry projects are skipped with a warning. Only the package names are kept (plus extras and markers): pins from one project rarely matter to the others and often clash, so pip installs the newest release of everything. Windows-, macOS- and Linux-only packages get a `sys_platform` marker, common import-name slips (`speech_recognition`, `sklearn`, `cv2`, ...) are corrected to the PyPI name, and `pip check` runs after the test install. Set `KEEP_PINS=true` to keep the original versions instead; clashing pins are then reconciled (newest wins) and pins that pip proves incompatible are relaxed and retried.
 - Node: `dependencies`, `devDependencies` and `optionalDependencies` of every `package.json` are merged. When two projects ask for different ranges, the newer one wins; a different major is reported as a conflict in the job summary. `file:`/`link:` paths, malformed entries and packages that are themselves one of the repos are skipped. `npm install` runs with `--legacy-peer-deps`, since the peer ranges of unrelated projects rarely all agree.
 
 ### Running the merge locally
@@ -97,4 +97,4 @@ node path/to/scripts/setup-deps.mjs            # scans the current folder
 ROOT=../apps DRY_RUN=true node path/to/scripts/setup-deps.mjs
 ```
 
-Switches: `DRY_RUN`, `WRITE_ONLY` (files only, no install), `VERIFY_ONLY`, `SKIP_PYTHON`, `SKIP_NODE`, `FAIL_ON_CONFLICT`, `EXCLUDE=a/b,c`, `PYTHON=path/to/python`. [`scripts/collect-deps.mjs`](scripts/collect-deps.mjs) is the GitHub side: `GH_TOKEN=... OWNERS=a,b node scripts/collect-deps.mjs` (or `ONLY_REPOS=owner/repo,...`, `SKIP_INSTALL=true`).
+Switches: `DRY_RUN`, `WRITE_ONLY` (files only, no install), `KEEP_PINS`, `VERIFY_ONLY`, `SKIP_PYTHON`, `SKIP_NODE`, `FAIL_ON_CONFLICT`, `EXCLUDE=a/b,c`, `PYTHON=path/to/python`. [`scripts/collect-deps.mjs`](scripts/collect-deps.mjs) is the GitHub side: `GH_TOKEN=... OWNERS=a,b node scripts/collect-deps.mjs` (or `ONLY_REPOS=owner/repo,...`, `SKIP_INSTALL=true`).

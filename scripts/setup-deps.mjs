@@ -205,7 +205,52 @@ function requirementsContent() {
     }
     if (lines.length > before) lines.splice(before, 0, `# ${rel(file)}`);
   }
-  return lines;
+  return reconcileRequirements(lines);
+}
+
+// pip refuses two different exact pins of the same package in one run. Keep the newest
+// pin per package (as the Node side does), comment out the others and report the clash.
+function reconcileRequirements(lines) {
+  const normalize = (n) => n.toLowerCase().replace(/[-_.]+/g, "-");
+  const parse = (line) => {
+    if (/^[-.\\/]/.test(line) || /@|:\/\//.test(line)) return null;
+    const m = line.match(/^([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?\s*([^;]*?)\s*(;.*)?$/);
+    if (!m) return null;
+    const spec = m[3].replace(/\s+/g, "");
+    if (spec && !/^(===|==|~=|!=|<=|>=|<|>)/.test(spec)) return null;
+    return { name: normalize(m[1]), spec, marker: m[4] || "" };
+  };
+  const byName = new Map(); // name -> [{ index, spec, from }]
+  let from = "";
+  lines.forEach((line, index) => {
+    if (line.startsWith("# ")) { from = line.slice(2); return; }
+    const p = parse(line);
+    if (!p || p.marker) return;
+    if (!byName.has(p.name)) byName.set(p.name, []);
+    byName.get(p.name).push({ index, spec: p.spec, from, line });
+  });
+  const out = [...lines];
+  for (const [name, entries] of byName) {
+    if (entries.length < 2) continue;
+    const pinned = entries.filter((e) => /^==[^*]*$/.test(e.spec) && minVersion(e.spec));
+    // Unpinned or range entries coexist fine with one pin; only several distinct pins clash.
+    if (new Set(pinned.map((e) => e.spec)).size < 2) {
+      // Still drop exact duplicate lines so the file stays readable.
+      const seen = new Set();
+      for (const e of entries) {
+        if (seen.has(e.line)) out[e.index] = null;
+        seen.add(e.line);
+      }
+      continue;
+    }
+    const winner = pinned.reduce((a, b) => (compareVersions(minVersion(b.spec), minVersion(a.spec)) > 0 ? b : a));
+    for (const e of entries) {
+      if (e === winner) continue;
+      out[e.index] = `# ${e.line}  (superseded by ${winner.spec} from ${winner.from})`;
+      if (pinned.includes(e) && e.spec !== winner.spec) conflicts.push(`python: ${name} wants "${e.spec}" in ${e.from} but "${winner.spec}" in ${winner.from}; installing "${winner.spec}"`);
+    }
+  }
+  return out.filter((l) => l !== null);
 }
 
 function run(cmd, args, { cwd = root, capture = false, check = true } = {}) {

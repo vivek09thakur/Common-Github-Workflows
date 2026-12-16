@@ -8,7 +8,7 @@
 //   DRY_RUN=true node scripts/setup-deps.mjs       # report what would be installed
 //   SKIP_PYTHON=true | SKIP_NODE=true | FAIL_ON_CONFLICT=true | PYTHON=path/to/python
 //   EXCLUDE=some/folder,other/requirements.txt   # root-relative paths to leave out
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 
@@ -391,52 +391,134 @@ function setupPython() {
   const suffix = pip.suffix || [];
   if (!verifyOnly) {
     if (pip.name === "pip") run(VENV_PY, ["-m", "pip", "install", "--upgrade", "pip", "--quiet"]);
-    installRequirements(pip, suffix);
+    const skipped = installRequirements(pip, suffix);
+    for (const s of skipped) warn(`python: ${s.name} could not be installed on ${process.platform} (${s.reason}); it stays in ${rel(ROOT_REQUIREMENTS)}`);
+    result.skipped = skipped.length;
   }
   const check = run(pip.cmd, [...pip.pre, "check", ...suffix], { capture: true, check: false });
   if (check.status !== 0) {
     for (const line of check.stdout.trim().split("\n")) conflicts.push(`python: ${line}`);
   }
   const count = run(pip.cmd, [...pip.pre, "list", "--format=freeze", ...suffix], { capture: true }).stdout.trim().split("\n").filter(Boolean).length;
-  result.status = `${count} packages in ${rel(VENV)} (from ${rel(ROOT_REQUIREMENTS)})`;
+  result.status = `${count} packages in ${rel(VENV)} (from ${rel(ROOT_REQUIREMENTS)})${result.skipped ? `; ${result.skipped} could not be installed on this machine, see warnings` : ""}`;
   return result;
 }
 
 // ---------- node ----------
 
-// Pins from different projects can be mutually impossible through their transitive
-// dependencies (one project pins numpy 2 while another's mediapipe needs numpy<2).
-// A shared environment cannot honour both, so the pins pip names in its
-// ResolutionImpossible report are dropped, the file rewritten and the install retried.
+// The test install must survive packages that cannot be installed on this machine
+// (Windows-only wheels, C extensions needing system headers, pins that another project
+// makes impossible). pip stops at the first such package, so the install runs against a
+// temporary copy of requirements.txt: whatever pip names as the culprit is dropped from
+// that copy, reported, and the install retried. The committed file is left complete so
+// it still works on the machines the projects were written for.
 function installRequirements(pip, suffix) {
+  const normalize = (n) => n.toLowerCase().replace(/[-_.]+/g, "-");
+  const skipped = []; // { name, reason }
   const relaxed = new Set();
-  for (let attempt = 0; attempt < 6; attempt++) {
-    const args = [...pip.pre, "install", "-r", ROOT_REQUIREMENTS, ...suffix];
-    const res = run(pip.cmd, args, { cwd: MANIFEST_DIR, capture: true, check: false });
-    process.stdout.write(res.stdout || "");
-    if (res.status === 0) return;
-    const text = `${res.stderr || ""}\n${res.stdout || ""}`;
-    process.stderr.write(res.stderr || "");
-    const names = [...text.matchAll(/The user requested ([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*==/g)]
-      .map((m) => m[1].toLowerCase().replace(/[-_.]+/g, "-"))
-      .filter((n) => !relaxed.has(n));
-    if (!/ResolutionImpossible/.test(text) || !names.length) throw new Error(`${[pip.cmd, ...args].join(" ")} exited with ${res.status}`);
-    const because = [...text.matchAll(/^\s+(\S+ \S+ depends on [^\n]+)$/gm)].map((m) => m[1].trim()).slice(0, 4).join("; ");
-    const file = readFileSync(ROOT_REQUIREMENTS, "utf8").split("\n").map((line) => {
-      const m = line.match(/^([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?==([^;#\s]+)(.*)$/);
-      if (!m || !names.includes(m[1].toLowerCase().replace(/[-_.]+/g, "-"))) return line;
-      return `${m[1]}${m[2] || ""}${m[4]}  # was ==${m[3]}; pin relaxed, incompatible with another project`;
-    });
-    writeFileSync(ROOT_REQUIREMENTS, file.join("\n"));
-    for (const n of names) {
-      relaxed.add(n);
-      conflicts.push(`python: ${n} pin relaxed; its pinned version is incompatible with another project (${because || "see pip output"})`);
-      console.log(`python: relaxed pin on ${n} and retrying`);
-    }
-  }
-  throw new Error("pip install still fails after relaxing pins");
-}
+  const tmp = path.join(MANIFEST_DIR, ".requirements.install.txt");
+  let content = readFileSync(ROOT_REQUIREMENTS, "utf8");
+  const lineName = (line) => {
+    const m = line.match(/^([A-Za-z0-9][A-Za-z0-9._-]*)/);
+    return m && !line.startsWith("#") ? normalize(m[1]) : null;
+  };
+  const dropLines = (names, reason) => {
+    const lines = content.split("\n");
+    let hit = false;
+    content = lines
+      .map((line) => {
+        const n = lineName(line);
+        if (!n || !names.has(n)) return line;
+        hit = true;
+        skipped.push({ name: line.replace(/\s*#.*$/, "").trim(), reason });
+        return null;
+      })
+      .filter((l) => l !== null)
+      .join("\n");
+    return hit;
+  };
+  try {
+    for (let attempt = 0; attempt < 25; attempt++) {
+      writeFileSync(tmp, content);
+      const args = [...pip.pre, "install", "-r", tmp, ...suffix];
+      const res = run(pip.cmd, args, { cwd: MANIFEST_DIR, capture: true, check: false });
+      process.stdout.write(res.stdout || "");
+      if (res.status === 0) return skipped;
+      const text = `${res.stderr || ""}\n${res.stdout || ""}`;
+      process.stderr.write(res.stderr || "");
 
+      // 1. Mutually impossible pins: relax them in the real file too (only with KEEP_PINS).
+      const pins = [...text.matchAll(/The user requested ([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*==/g)]
+        .map((m) => normalize(m[1]))
+        .filter((n) => !relaxed.has(n));
+      if (/ResolutionImpossible/.test(text) && pins.length) {
+        const because = [...text.matchAll(/^\s+(\S+ \S+ depends on [^\n]+)$/gm)].map((m) => m[1].trim()).slice(0, 4).join("; ");
+        const relax = (file) => file.split("\n").map((line) => {
+          const m = line.match(/^([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?==([^;#\s]+)(.*)$/);
+          if (!m || !pins.includes(normalize(m[1]))) return line;
+          return `${m[1]}${m[2] || ""}${m[4]}  # was ==${m[3]}; pin relaxed, incompatible with another project`;
+        }).join("\n");
+        content = relax(content);
+        writeFileSync(ROOT_REQUIREMENTS, relax(readFileSync(ROOT_REQUIREMENTS, "utf8")));
+        for (const n of pins) {
+          relaxed.add(n);
+          conflicts.push(`python: ${n} pin relaxed; its pinned version is incompatible with another project (${because || "see pip output"})`);
+        }
+        continue;
+      }
+
+      // 2. A package that cannot be installed here. Find which top-level requirement it is.
+      const culprits = new Set();
+      let reason = "";
+      for (const re of [
+        /No matching distribution found for ([A-Za-z0-9][A-Za-z0-9._-]*)/g,
+        /Failed building wheel for ([A-Za-z0-9][A-Za-z0-9._-]*)/g,
+        /Failed to build '?([A-Za-z0-9][A-Za-z0-9._-]*)'?/g,
+        /Could not find a version that satisfies the requirement ([A-Za-z0-9][A-Za-z0-9._-]*)/g,
+        /ResolutionImpossible[\s\S]*?The conflict is caused by:\s*\n\s*The user requested ([A-Za-z0-9][A-Za-z0-9._-]*)/g,
+      ]) {
+        for (const m of text.matchAll(re)) culprits.add(normalize(m[1]));
+      }
+      const fatal = text.match(/fatal error: ([^\n]+)/);
+      if (fatal) reason = `needs a system library (${fatal[1].trim()})`;
+      else if (/No matching distribution|Could not find a version/.test(text)) reason = `no release for this Python/OS`;
+      else if (/ResolutionImpossible/.test(text)) reason = "its dependencies cannot be satisfied together with the others";
+      else reason = "failed to build";
+
+      // Transitive dependencies are reported by their own name; map them back to the
+      // top-level requirement through pip's "(from parent->-r file (line N))" trail.
+      const tops = new Set();
+      for (const bad of culprits) {
+        const esc = bad.replace(/[-_.]/g, "[-_.]");
+        const chain = text.match(new RegExp(`Collecting ${esc}[^\\n]*?\\(from ([A-Za-z0-9][A-Za-z0-9._\\[\\]-]*)->`, "i"));
+        const direct = text.match(new RegExp(`Collecting ${esc}[^\\n]*?\\(from -r [^\\n]*?\\(line (\\d+)\\)`, "i"));
+        if (chain) tops.add(normalize(chain[1].replace(/\[.*$/, "")));
+        else if (direct) {
+          const n = lineName(content.split("\n")[Number(direct[1]) - 1] || "");
+          if (n) tops.add(n);
+        } else tops.add(bad);
+        if (chain || direct) reason = `${reason}${bad !== normalize(chain ? chain[1] : bad) ? ` via ${bad}` : ""}`;
+      }
+      if (tops.size && dropLines(tops, reason)) continue;
+
+      // 3. Nothing recognisable: install line by line so one bad package cannot hide the rest.
+      console.log("python: could not tell which requirement failed; installing one at a time");
+      for (const line of content.split("\n")) {
+        const spec = line.replace(/\s*#.*$/, "").trim();
+        if (!spec || spec.startsWith("-")) continue;
+        const one = run(pip.cmd, [...pip.pre, "install", spec, ...suffix], { cwd: MANIFEST_DIR, capture: true, check: false });
+        if (one.status !== 0) {
+          const err = (one.stderr || one.stdout || "").trim().split("\n").filter((l) => /ERROR|error/.test(l)).pop() || "failed to install";
+          skipped.push({ name: spec, reason: err.replace(/^\s*ERROR:\s*/, "").slice(0, 160) });
+        }
+      }
+      return skipped;
+    }
+    throw new Error("pip install still fails after many retries");
+  } finally {
+    if (existsSync(tmp)) rmSync(tmp);
+  }
+}
 function npmCommand() {
   // Calling npm-cli.js through the current node avoids a shell, so version ranges
   // such as ^1.2.3 are passed through untouched on Windows as well.

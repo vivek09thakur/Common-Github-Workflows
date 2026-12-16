@@ -42,6 +42,14 @@ jobs:
         with:
           node-version: "22"
 
+      # Headers for the C extensions that turn up in these repos (PyAudio, sounddevice, lxml ...).
+      # Anything that still cannot be built here is skipped by the test install and listed as a warning;
+      # it stays in requirements.txt for the machines it was written for.
+      - name: Install system libraries for the test install
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends portaudio19-dev libasound2-dev libsndfile1 ffmpeg libxml2-dev libxslt1-dev libgl1 >/dev/null
+
       - name: Collect manifests and build the shared files
         env:
           GH_TOKEN: ${{ secrets.SYNC_TOKEN }}

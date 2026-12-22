@@ -17,7 +17,7 @@ const API = "https://api.github.com";
 const token = process.env.GH_TOKEN || "";
 const owners = (process.env.OWNERS || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
 const onlyRepos = (process.env.ONLY_REPOS || "").split(",").map((s) => s.trim()).filter(Boolean);
-const thisRepo = (process.env.GITHUB_REPOSITORY || "vivek09thakur/Shared_Github_Workflows").toLowerCase();
+const thisRepo = (process.env.GITHUB_REPOSITORY || "vivek09thakur/Common-Github-Workflows").toLowerCase();
 
 const MANIFEST = /(^|\/)(requirements[\w.-]*\.txt|pyproject\.toml|Pipfile|setup\.py|package\.json)$/;
 const IGNORED = /(^|\/)(node_modules|\.venv|venv|env|\.git|\.github|\.expo|\.next|android|ios|dist|build|out|__pycache__|site-packages|\.wrangler|python_modules|vendor|Pods)\//;

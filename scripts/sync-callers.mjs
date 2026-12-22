@@ -8,10 +8,10 @@ const token = process.env.GH_TOKEN || "";
 const owners = (process.env.OWNERS || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
 const onlyRepos = (process.env.ONLY_REPOS || "").split(",").map((s) => s.trim()).filter(Boolean);
 const dryRun = process.env.DRY_RUN === "true";
-const sharedRepo = process.env.GITHUB_REPOSITORY || "vivek09thakur/Shared_Github_Workflows";
+const sharedRepo = process.env.GITHUB_REPOSITORY || "vivek09thakur/Common-Github-Workflows";
 const sharedRef = process.env.SHARED_REF || "v1";
 // Earlier names of this repo, so callers that still use them are not offered a second copy.
-const repoNames = [sharedRepo, "vivek09thakur/Expo_APK_Export_Workflow"].map((s) => s.toLowerCase());
+const repoNames = [sharedRepo, "vivek09thakur/Shared_Github_Workflows", "vivek09thakur/Expo_APK_Export_Workflow"].map((s) => s.toLowerCase());
 
 async function api(path, { method = "GET", body, allow = [] } = {}) {
   const res = await fetch(path.startsWith("http") ? path : API + path, {

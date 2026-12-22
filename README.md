@@ -1,4 +1,4 @@
-# Shared_Github_Workflows
+# Common-Github-Workflows
 
 Reusable GitHub Actions workflows shared by all repos, a daily scanner that adds them to any repo that is missing them, and one consolidated `requirements.txt` + `package.json` covering every repo.
 
@@ -15,7 +15,7 @@ Copy [`examples/build-apk.yml`](examples/build-apk.yml) to `.github/workflows/bu
 ```yaml
 jobs:
   apk:
-    uses: vivek09thakur/Shared_Github_Workflows/.github/workflows/build-apk.yml@v1
+    uses: vivek09thakur/Common-Github-Workflows/.github/workflows/build-apk.yml@v1
 ```
 
 The caller must grant `permissions: contents: write`, which the release stage needs.

@@ -14,6 +14,6 @@ concurrency:
 
 jobs:
   apk:
-    uses: vivek09thakur/Shared_Github_Workflows/.github/workflows/build-apk.yml@v1
+    uses: vivek09thakur/Common-Github-Workflows/.github/workflows/build-apk.yml@v1
     # with:
     #   app-directory: app   # only if the Expo app is not at the repo root
